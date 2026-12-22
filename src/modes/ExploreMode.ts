@@ -46,13 +46,12 @@ export class ExploreMode implements Mode {
       return ball;
     });
     this.marker = new Batch().add('cone', '#ff6246', [0, 0, 0], [0.34, 0.7, 0.34], [Math.PI, 0, 0]).add('cylinder', '#ffffff', [0, 0.4, 0], [0.36, 0.1, 0.36]).build({ shadows: false });
-    this.marker.visible = false;
     scene.add(this.marker);
+    this.showCast(false); // a match can start straight from the title screen
   }
 
   enter() {
-    this.me.group.visible = true;
-    this.folk[0]!.person.group.visible = true;
+    this.showCast(true);
     this.me.place(0, -55);
     this.me.group.rotation.y = this.yaw = 0;
     this.resetWorld();
@@ -61,10 +60,13 @@ export class ExploreMode implements Mode {
     if (!game().save.metNell) callout('Saltwick', 'Find Nell, just ahead', 2.6);
   }
   exit() {
-    this.me.group.visible = this.marker.visible = false;
-    this.folk[0]!.person.group.visible = false; // Nell stands by the rope, in the way of a match
+    this.showCast(false);
     this.release();
     setGame({ nearby: null });
+  }
+  /** The player and Nell, who stands by the rope, would be in the way of a match. */
+  private showCast(visible: boolean) {
+    this.me.group.visible = this.marker.visible = this.folk[0]!.person.group.visible = visible;
   }
   /** Brings the town in line with the save, for example after starting over. */
   resetWorld() {

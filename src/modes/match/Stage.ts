@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { FIELD_SETTINGS, HOME_KIT, type Kit } from '@/content/rivals';
 import { Batch } from '@/engine/Batch';
-import { choose, clamp, lerp, random } from '@/engine/math';
+import { clamp, lerp, random } from '@/engine/math';
 import { STUMPS_Z } from '@/rules/pitch';
 import type { PathPoint } from '@/rules/fielding';
+import { pick, type Rng } from '@/rules/random';
 import type { Spot, Vec3 } from '@/rules/types';
 import { Person } from '@/world/Person';
 
@@ -80,9 +81,9 @@ export class Stage {
     this.resetStumps();
   }
 
-  /** Puts everyone back for the next ball. */
-  takeGuard(changeField: boolean, hideKeeper: boolean) {
-    if (changeField) this.setting = choose(FIELD_SETTINGS);
+  /** Puts everyone back for the next ball. Pass an Rng to pick a new field. */
+  takeGuard(newField: Rng | null, hideKeeper: boolean) {
+    if (newField) this.setting = pick(newField, FIELD_SETTINGS);
     this.fielders.forEach((p, i) => {
       const spot = i < BOWLER ? this.setting[i]! : i === BOWLER ? { x: 0.75, z: -16 } : { x: 0.5, z: 15.5 };
       p.place(spot.x, spot.z).face(0, 8);
@@ -134,18 +135,19 @@ export class Stage {
   hideTrail() { this.trail.visible = false; }
 
   /** progress counts lengths of the pitch run so far. */
-  runBetween(progress: number, total: number, dt: number) {
+  runBetween(progress: number, moving: boolean, dt: number) {
     const leg = progress % 2;
     const along = leg > 1 ? 2 - leg : leg;
     const back = leg > 1;
-    const speed = progress > 0 && progress < total ? 6 : 0;
+    const speed = moving ? 6 : 0;
     this.striker.place(-1.2, lerp(7.7, -8, along)).group.rotation.y = back ? 0 : Math.PI;
     this.runner.place(-1.9, lerp(-8, 7.7, along)).group.rotation.y = back ? Math.PI : 0;
     this.striker.animate(speed, dt);
     this.runner.animate(speed, dt);
   }
 
-  knockStumps() { this.flying = this.stumps[1]!.children.map((part, i) => ({ part, speed: random(2, 5), spin: (i - 1) * 2 })); }
+  /** end 0 is the bowler's, end 1 is the batter's. */
+  knockStumps(end: 0 | 1) { this.flying = this.stumps[end]!.children.map((part, i) => ({ part, speed: random(2, 5), spin: (i - 1) * 2 })); }
   private resetStumps() {
     this.flying = [];
     for (const set of this.stumps) for (const p of set.children) { p.rotation.set(0, 0, 0); p.position.y = p.position.z = 0; }

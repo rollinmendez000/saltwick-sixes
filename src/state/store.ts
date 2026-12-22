@@ -7,6 +7,8 @@ export interface Dialog { speaker: string; text: string; options: DialogOption[]
 export interface MatchHud {
   score: string; info: string; log: string[]; hint: string;
   role: 'bat' | 'bowl'; inTheAir: boolean; bowlKind: BowlKind; bowlStep: 'aim' | 'meter' | 'locked' | 'live';
+  /** Null when the batters are not taking calls. */
+  run: 'ready' | 'running' | 'again' | null;
 }
 interface GameState {
   screen: 'loading' | 'title' | 'town' | 'match' | 'unsupported';

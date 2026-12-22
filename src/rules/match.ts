@@ -1,11 +1,11 @@
 /** Scoring as a pure reducer: no drawing, no timers. The same code could run on a match server. */
-export type BallResult = { kind: 'runs'; runs: number } | { kind: 'out' } | { kind: 'wide' };
+export type BallResult = { kind: 'runs'; runs: number } | { kind: 'out'; runs?: number } | { kind: 'wide' };
 export type MatchStatus = 'playing' | 'break' | 'won' | 'lost' | 'tied';
 
 export interface Innings { runs: number; wickets: number; balls: number; log: string[] }
 export interface MatchState {
-  /** 'practice' is one innings of batting towards a fixed target. */
-  format: 'cup' | 'practice';
+  /** A 'chase' is one innings of batting towards a fixed target. */
+  format: 'cup' | 'chase';
   ballsPerInnings: number;
   wicketLimit: number;
   innings: 'rivals' | 'player';
@@ -20,14 +20,14 @@ const emptyInnings = (): Innings => ({ runs: 0, wickets: 0, balls: 0, log: [] })
 export function createMatch(overs: number): MatchState {
   return { format: 'cup', ballsPerInnings: overs * 6, wicketLimit: 3, innings: 'rivals', rivals: emptyInnings(), player: emptyInnings(), target: 0, status: 'playing' };
 }
-export function createPractice(target: number): MatchState {
-  return { ...createMatch(1), format: 'practice', innings: 'player', wicketLimit: Infinity, target };
+export function createChase(target: number, balls: number, wickets = Infinity): MatchState {
+  return { ...createMatch(0), format: 'chase', innings: 'player', ballsPerInnings: balls, wicketLimit: wickets, target };
 }
 
 export function applyBall(state: MatchState, ball: BallResult): MatchState {
   if (state.status !== 'playing') return state;
   const before = state[state.innings];
-  const runs = ball.kind === 'runs' ? ball.runs : ball.kind === 'wide' ? 1 : 0;
+  const runs = ball.kind === 'wide' ? 1 : (ball.runs ?? 0);
   const now: Innings = {
     runs: before.runs + runs,
     wickets: before.wickets + (ball.kind === 'out' ? 1 : 0),

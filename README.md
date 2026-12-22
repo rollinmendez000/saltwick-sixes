@@ -1,6 +1,6 @@
 # Saltwick Sixes
 
-An original 3D seaside cricket adventure for the browser. Walk around the harbour town of Saltwick, run errands, buy better kit, then bowl and bat against five teams for the Tide Cup.
+An original 3D seaside cricket adventure for the browser. Walk around the harbour town of Saltwick, run errands, buy better kit, then bowl and bat against five teams for the Tide Cup. There is a new daily challenge every day, three difficulty levels, and it installs to the home screen and works offline.
 
 Built with React, TypeScript, Three.js, Zustand and Vite. All models, textures and sounds are generated in code, so there are no asset files to license.
 
@@ -32,9 +32,15 @@ The engine writes to the store and React reads from it. Values that change every
 ## Adding to it
 
 - **A team:** add an entry to `RIVALS` in `src/content/rivals.ts`. The cup, menu and dialogue pick it up. Run `npm test` to check that it is beatable.
+- **Difficulty:** the levels are multipliers in `src/content/difficulty.ts`.
+- **The daily challenge:** `src/content/daily.ts` works it out from the date, so it needs no server. Changing the formula changes every future day.
 - **An errand:** add an entry to `ERRANDS` in `src/content/errands.ts`. Each giver has one errand, so add a townsperson too.
 - **A minigame:** implement `Mode` in `src/modes/Mode.ts` and call `engine.setMode(...)`.
 - **Accounts and cloud saves:** implement `SaveStorage` in `src/state/save.ts` and pass it to `loadSave()`.
 - **Online matches:** `src/rules` has no browser or Three.js code. A server, such as a Cloudflare Durable Object, can own the seed, run `applyBall` and send results to both players.
+
+## Offline play
+
+`vite-plugin-pwa` writes a service worker that stores the whole game after the first visit. A new version downloads in the background and takes over once the game has been fully closed, so an update never interrupts a match.
 
 Open the game with `#debug` at the end of the address to get the running engine as `window.saltwick`.

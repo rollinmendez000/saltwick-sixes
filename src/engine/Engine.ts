@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ExploreMode } from '@/modes/ExploreMode';
-import { MatchMode } from '@/modes/MatchMode';
+import { MatchMode, type MatchChoice } from '@/modes/MatchMode';
 import type { Mode } from '@/modes/Mode';
 import { TitleMode } from '@/modes/TitleMode';
 import { game, setGame, updateSave } from '@/state/store';
@@ -81,8 +81,9 @@ export class Engine {
     this.audio.unlock();
     this.setMode(this.explore);
   }
-  playMatch(rival: number | 'practice') {
-    this.fadeTo(() => { this.match.prepare(rival); this.setMode(this.match); });
+  playMatch(choice: MatchChoice) {
+    this.audio.unlock();
+    this.fadeTo(() => { this.match.prepare(choice); this.setMode(this.match); });
   }
   returnToTown() { this.fadeTo(() => this.setMode(this.explore)); }
 

@@ -17,7 +17,11 @@ export function MatchScreen({ engine }: { engine: Engine }) {
       </header>
       <footer className="controls-bar">
         {hud.hint && <p>{hud.hint}</p>}
-        {hud.role === 'bat' ? (
+        {hud.run ? (
+          <button className="big run" aria-pressed={hud.run === 'again'} onPointerDown={() => match.pressRun()}>
+            <span>{hud.run === 'ready' ? 'Run' : hud.run === 'running' ? 'Run again' : 'Going again'}</span>
+          </button>
+        ) : hud.role === 'bat' ? (
           <div className="choice">
             <button aria-pressed={!hud.inTheAir} onClick={() => match.setInTheAir(false)}>Along the ground</button>
             <button aria-pressed={hud.inTheAir} onClick={() => match.setInTheAir(true)}>In the air</button>

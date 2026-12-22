@@ -1,11 +1,13 @@
+import { challengeFor, currentStreak, dailyCoins, dayKey, recordWin, type DailyChallenge } from '@/content/daily';
+import { DIFFICULTIES, type Difficulty } from '@/content/difficulty';
 import { RIVALS, type Rival } from '@/content/rivals';
 import { BATS, GLOVES } from '@/content/shop';
 import type { Engine } from '@/engine/Engine';
 import { clamp, lerp } from '@/engine/math';
 import {
-  applyBall, ballsLeft, createDelivery, createMatch, createPractice, planPlayerDelivery, planRivalDelivery, planRivalShot, playShot, resolvePlay,
-  runsNeeded, seeded, startChase, STEPS_PER_SECOND, traceFlight,
-  type BallResult, type BowlKind, type BowlPlan, type Delivery, type Flight, type Hit, type MatchState, type PlayResult, type Rng, type Shot, type Spot,
+  advanceRuns, applyBall, ballsLeft, callRun, createChase, createDelivery, createMatch, finishRuns, noRuns, planPlayerDelivery, planRivalDelivery, planRivalShot,
+  playShot, resolvePlay, runProgress, runsNeeded, seeded, startChase, STEPS_PER_SECOND, traceFlight,
+  type BallResult, type BowlKind, type BowlPlan, type Delivery, type Flight, type Hit, type MatchState, type PlayResult, type Rng, type Running, type Shot, type Spot,
 } from '@/rules';
 import { callout, game, isPaused, say, setGame, updateSave, type MatchHud } from '@/state/store';
 import { MatchCamera } from './match/MatchCamera';
@@ -16,13 +18,16 @@ import type { Mode } from './Mode';
 const RUN_UP = 1.45;
 const AFTER_BALL = 1.55;
 const PRACTICE_TARGET = 12;
+/** A place on the cup ladder, or one of the special matches. */
+export type MatchChoice = number | 'practice' | 'daily';
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const meterAt = (time: number) => 0.5 - 0.5 * Math.cos(time * 4.6);
 
 type Phase =
   | { name: 'ready' }
   | { name: 'runUp' }
   | { name: 'flight'; plan: BowlPlan; delivery: Delivery; bounced: boolean; answer: (Shot & { power: number }) | null; tried: boolean }
-  | { name: 'play'; flight: Flight; result: PlayResult; hit: Hit; from: Spot[]; direction: Spot }
+  | { name: 'play'; flight: Flight; result: PlayResult; hit: Hit; from: Spot[]; running: Running | null; thrown: boolean }
   | { name: 'after' }
   | { name: 'waiting' };
 
@@ -31,9 +36,11 @@ export class MatchMode implements Mode {
   private stage: Stage;
   private camera: MatchCamera;
   private rng: Rng = Math.random;
-  private state: MatchState = createPractice(PRACTICE_TARGET);
+  private state: MatchState = createChase(PRACTICE_TARGET, 6);
   private rival: Rival = RIVALS[0]!;
-  private rivalIndex: number | 'practice' = 'practice';
+  private choice: MatchChoice = 'practice';
+  private difficulty: Difficulty = DIFFICULTIES.normal;
+  private daily: DailyChallenge | null = null;
   private phase: Phase = { name: 'waiting' };
   private clock = 0;
   private following: Spot | null = null;
@@ -53,11 +60,15 @@ export class MatchMode implements Mode {
     this.camera = new MatchCamera(engine);
   }
 
-  prepare(rival: number | 'practice') {
-    this.rivalIndex = rival;
+  prepare(choice: MatchChoice) {
+    this.choice = choice;
     this.rng = seeded(Date.now());
-    this.rival = rival === 'practice' ? { ...RIVALS[0]!, pace: 13.5 } : RIVALS[rival]!;
-    this.state = rival === 'practice' ? createPractice(PRACTICE_TARGET) : createMatch(this.rival.overs);
+    this.daily = choice === 'daily' ? challengeFor(dayKey()) : null;
+    // Everyone plays the daily challenge on the same terms.
+    const level = this.difficulty = DIFFICULTIES[this.daily ? 'normal' : game().save.difficulty];
+    const team = this.daily ? RIVALS[this.daily.rival]! : choice === 'practice' ? { ...RIVALS[0]!, pace: 13.5 } : RIVALS[choice as number]!;
+    this.rival = { ...team, pace: team.pace * level.pace, batting: team.batting * level.rivalBatting };
+    this.state = this.daily ? createChase(this.daily.target, this.daily.balls, this.daily.wickets) : choice === 'practice' ? createChase(PRACTICE_TARGET, 6) : createMatch(team.overs);
     this.ballsFaced = 0;
   }
   enter() {
@@ -72,25 +83,37 @@ export class MatchMode implements Mode {
   focus() { return this.phase.name === 'play' ? this.stage.ball.position : { x: 0, z: 0 }; }
 
   private get batting() { return this.state.innings === 'player'; }
-  private get practice() { return this.rivalIndex === 'practice'; }
+  private get practice() { return this.choice === 'practice'; }
+  private get batType() { return BATS[this.daily ? 0 : game().save.bat]!; }
   private go(phase: Phase, clock = 0) { this.phase = phase; this.clock = clock; }
 
   private startInnings() {
-    this.stage.cast(this.rival.kit, this.batting, BATS[game().save.bat]!.colour);
+    this.stage.cast(this.rival.kit, this.batting, this.batType.colour);
     this.inTheAir = false;
     this.nextBall(2.2);
     if (this.practice) callout('Net practice', `${PRACTICE_TARGET} runs from six balls`, 2.4);
+    else if (this.daily) callout('Daily challenge', `${this.daily.target} runs from ${this.daily.balls} balls`, 2.6);
     else if (this.batting) callout('Your turn to bat', `${this.state.target} to win`, 2.6);
     else callout('You bowl first', `Keep the ${this.rival.name} quiet`, 2.6);
   }
   private nextBall(pause = 0.7) {
     this.go({ name: 'ready' }, -pause);
     this.swing = this.following = this.accuracy = null;
-    this.stage.takeGuard(this.state[this.state.innings].balls % 6 === 0, this.batting);
+    const { balls } = this.state[this.state.innings];
+    this.stage.takeGuard(balls % 6 === 0 ? this.ballRng(balls, 1) : null, this.batting);
     this.updateHud();
   }
 
+  /** In the daily challenge every ball has its own seed, so each player faces the same deliveries and fields. */
+  private ballRng(ball: number, use: number): Rng { return this.daily ? seeded(this.daily.seed + ball * 101 + use) : this.rng; }
+
   // ---------- controls ----------
+  pressRun() {
+    if (this.phase.name !== 'play' || !this.phase.running || isPaused()) return;
+    this.phase.running = callRun(this.phase.running, this.clock);
+    this.engine.audio.tap();
+    this.updateHud();
+  }
   setInTheAir(value: boolean) { this.inTheAir = value; this.updateHud(); }
   setBowlKind(kind: BowlKind) { if (this.phase.name === 'ready') { this.bowlKind = kind; this.updateHud(); } }
   /** First press starts the run-up, second press stops the meter. */
@@ -109,7 +132,7 @@ export class MatchMode implements Mode {
   }
   askToLeave() {
     if (isPaused()) return;
-    say('Leave the match?', this.practice ? 'Nell will be waiting when you’re ready.' : 'This match won’t count, and you can start it again.', [
+    say('Leave the match?', this.practice ? 'Nell will be waiting when you’re ready.' : this.daily ? 'You can try today’s challenge as often as you like.' : 'This match won’t count, and you can start it again.', [
       { label: 'Leave', onPick: () => this.engine.returnToTown() }, { label: 'Keep playing', quiet: true },
     ]);
   }
@@ -134,6 +157,7 @@ export class MatchMode implements Mode {
     if (code === 'KeyL' && this.batting) this.setInTheAir(!this.inTheAir);
     if (code !== 'Space') return;
     if (!this.batting) return this.pressBowl();
+    if (this.phase.name === 'play') return this.pressRun();
     const { x, y } = this.engine.input.direction();
     this.hitNow(x || y ? Math.atan2(x, y) : 0);
   }
@@ -184,7 +208,7 @@ export class MatchMode implements Mode {
   private bowl() {
     let plan: BowlPlan;
     let answer: (Shot & { power: number }) | null = null;
-    if (this.batting) plan = planRivalDelivery(this.rng, this.rival.pace);
+    if (this.batting) plan = planRivalDelivery(this.ballRng(this.state.player.balls, 2), this.rival.pace);
     else {
       const accuracy = this.accuracy ?? 0.25;
       const key = `${this.bowlKind}${Math.floor(this.aim.z / 2)}`;
@@ -215,16 +239,16 @@ export class MatchMode implements Mode {
     // An early swing still meets the ball when it arrives. A late one meets it straight away.
     if (this.swing && !phase.tried && left <= Math.min(0, this.swing.shot.early)) {
       phase.tried = true;
-      const { save } = game();
-      const help = this.practice ? 1.25 : this.rivalIndex === 0 ? 1.15 : 1;
-      const power = answer ? answer.power : BATS[save.bat]!.power;
-      const room = answer ? 1 : (save.gloves ? GLOVES.room : 1) * help;
+      const help = this.practice ? 1.25 : this.choice === 0 ? 1.15 : 1;
+      const gloves = game().save.gloves && !this.daily ? GLOVES.room : 1;
+      const power = answer ? answer.power : this.batType.power;
+      const room = answer ? 1 : gloves * help * this.difficulty.room;
       const hit = playShot(this.rng, this.swing.shot, p, power, room);
       if (hit) { this.follow(hit, p); return !this.batting; }
     }
     if (this.clock < delivery.stumpsTime) return false;
     if (wide) this.score({ kind: 'wide' }, 'Wide', 'One extra run');
-    else if (delivery.hitsStumps) { this.stage.knockStumps(); this.score({ kind: 'out' }, 'Out!', 'Bowled'); }
+    else if (delivery.hitsStumps) { this.stage.knockStumps(1); this.score({ kind: 'out' }, 'Out!', 'Bowled'); }
     else this.score({ kind: 'runs', runs: 0 }, this.swing ? 'Missed it' : 'Left alone');
     return false;
   }
@@ -237,15 +261,17 @@ export class MatchMode implements Mode {
     const end = result.kind === 'boundary' ? flight.path[flight.ropeStep]! : result.pickup.point;
     const length = Math.hypot(end.x, end.z - 8) || 1;
     this.following = { x: end.x / length, z: (end.z - 8) / length };
-    this.go({ name: 'play', flight, result, hit, from, direction: this.following });
+    this.go({ name: 'play', flight, result, hit, from, running: this.batting && !this.difficulty.autoRun ? noRuns() : null, thrown: false });
     this.stage.hideTiming();
     this.stage.bounceSpot.visible = false;
     this.engine.audio.bat(hit.quality);
     if (hit.quality > 0.8) this.engine.audio.cheer(0.25);
     if (hit.quality === 1) this.engine.confetti.burst(at.x, at.y, at.z, 14, 3);
+    this.updateHud();
   }
 
-  private stepPlay({ flight, result, hit, from }: Extract<Phase, { name: 'play' }>, dt: number) {
+  private stepPlay(phase: Extract<Phase, { name: 'play' }>, dt: number) {
+    const { flight, result, hit, from } = phase;
     const t = this.clock;
     const step = Math.min(flight.path.length - 1, Math.floor(t * STEPS_PER_SECOND));
     const pickup = result.kind === 'boundary' ? null : result.pickup;
@@ -257,6 +283,7 @@ export class MatchMode implements Mode {
       const dropped = result.kind === 'fielded' && result.dropped;
       const hold = dropped ? 1.6 : 0.35;
       const thrown = clamp((t - pickup.time - hold) / Math.max(0.2, result.endTime - pickup.time - hold), 0, 1);
+      if (!phase.thrown && thrown > 0) { phase.thrown = true; this.updateHud(); }
       if (result.kind === 'caught') ball = { x: point.x, y: 1.6, z: point.z };
       else if (dropped && !thrown) ball = { x: point.x + 0.6, y: Math.max(0.1, 1.6 - (t - pickup.time) * 5), z: point.z };
       else ball = { x: lerp(point.x, 0, thrown), y: lerp(dropped ? 0.1 : 1, 1.2, thrown) + Math.sin(thrown * Math.PI) * 2.4, z: lerp(point.z, point.z < 0 ? -9 : 9, thrown) };
@@ -280,12 +307,30 @@ export class MatchMode implements Mode {
       if (chasing) f.place(f.position.x + (dx / distance) * 3.4 * dt, f.position.z + (dz / distance) * 3.4 * dt);
       f.animate(chasing ? 4 : 0, dt);
     });
-    if (result.kind === 'fielded' && result.runs) this.stage.runBetween(clamp((t - 0.25) / (result.endTime - 0.35), 0, 1) * result.runs, result.runs, dt);
+    if (phase.running) {
+      const now = advanceRuns(phase.running, t);
+      if (now !== phase.running) { phase.running = now; this.updateHud(); }
+      const progress = runProgress(now, t);
+      if (progress > 0) this.stage.runBetween(progress, now.startedAt !== null, dt);
+      document.documentElement.style.setProperty('--run', `${now.startedAt === null ? 0 : (progress - now.completed) * 100}%`);
+    } else if (result.kind === 'fielded' && result.runs) {
+      const progress = clamp((t - 0.25) / (result.endTime - 0.35), 0, 1) * result.runs;
+      this.stage.runBetween(progress, progress > 0 && progress < result.runs, dt);
+    }
 
     if (t < result.endTime) return;
     if (result.kind === 'caught') return this.score({ kind: 'out' }, 'Out!', 'Caught');
     const timing = this.batting ? `${hit.timing} timing. ` : '';
-    this.score({ kind: 'runs', runs: result.runs }, headline(result.runs), timing + (result.kind === 'fielded' && result.dropped ? 'Dropped!' : describeRuns(result.runs)));
+    let runs = result.runs;
+    if (phase.running && result.kind === 'fielded') {
+      const called = finishRuns(phase.running, result.endTime);
+      runs = called.runs;
+      if (called.runOut) {
+        this.stage.knockStumps(result.pickup.point.z < 0 ? 0 : 1);
+        return this.score({ kind: 'out', runs }, 'Run out!', runs ? `${runs} completed first` : 'The throw beat you home');
+      }
+    }
+    this.score({ kind: 'runs', runs }, headline(runs), timing + (result.kind === 'fielded' && result.dropped ? 'Dropped!' : describeRuns(runs)));
   }
 
   private score(ball: BallResult, big: string, small = '') {
@@ -317,7 +362,8 @@ export class MatchMode implements Mode {
     }
     if (status === 'won') this.celebrate();
     else this.engine.audio.lose();
-    if (this.practice) this.endPractice(status === 'won');
+    if (this.daily) this.endDaily(this.daily, status === 'won');
+    else if (this.practice) this.endPractice(status === 'won');
     else this.endMatch();
   }
   private celebrate() {
@@ -332,24 +378,35 @@ export class MatchMode implements Mode {
     if (first) { updateSave({ practised: true }); this.engine.pay(15); }
     say('Nell, club captain', first ? 'That’ll do nicely! You’re in the team. Here are 15 coins for Ivy’s shop. Come and find me when you’re ready for a match.' : 'Clean as a whistle. You’re ready.', [back]);
   }
+  private endDaily(challenge: DailyChallenge, won: boolean) {
+    const back = { label: 'Back to town', onPick: () => this.engine.returnToTown() };
+    const again = { label: 'Try again', onPick: () => this.engine.playMatch('daily') };
+    const { player } = this.state;
+    if (!won) return say('Daily challenge', `${player.runs} of ${challenge.target}. The same balls are coming next time, so you know what to expect.`, [again, { ...back, quiet: true }]);
+    const { daily } = game().save;
+    if (daily.lastWon === challenge.key) return say('Daily challenge', `Won again, with ${plural(ballsLeft(this.state), 'ball')} to spare. A new one arrives tomorrow.`, [back]);
+    const record = recordWin({ ...daily, streak: currentStreak(daily, challenge.key) }, challenge.key);
+    updateSave({ daily: record });
+    this.engine.pay(dailyCoins(record.streak));
+    say('Challenge complete!', `${player.runs} runs with ${plural(ballsLeft(this.state), 'ball')} to spare earns you ${dailyCoins(record.streak)} coins. ${record.streak > 1 ? `That’s ${record.streak} days in a row!` : 'Win tomorrow’s too for a bigger prize.'}`, [back]);
+  }
   private endMatch() {
     const { status, rivals, player } = this.state;
-    const index = this.rivalIndex as number;
+    const index = this.choice as number;
     const back = { label: 'Back to town', onPick: () => this.engine.returnToTown() };
     if (status !== 'won') {
-      return say(status === 'tied' ? 'Scores level' : 'Not this time', status === 'tied' ? 'So close! A tie means a replay.' : `The ${this.rival.name} win by ${rivals.runs - player.runs} runs. Better kit from Ivy’s shop could help.`, [
+      return say(status === 'tied' ? 'Scores level' : 'Not this time', status === 'tied' ? 'So close! A tie means a replay.' : `The ${this.rival.name} win by ${rivals.runs - player.runs} runs. Better kit from Ivy’s shop could help${this.difficulty === DIFFICULTIES.easy ? '' : ', or pick an easier level in the menu'}.`, [
         { label: 'Play again', onPick: () => this.engine.playMatch(index) }, { ...back, quiet: true },
       ]);
     }
     const first = index === game().save.beaten;
-    const coins = first ? this.rival.prize : 15;
+    const coins = Math.round((first ? this.rival.prize : 15) * this.difficulty.coins);
     if (first) updateSave({ beaten: index + 1 });
     this.engine.pay(coins);
     if (first && index === RIVALS.length - 1) {
       return say('Tide Cup champions!', `The Grand Hotel hands over the cup, slightly tearfully. Saltwick keeps its ground, and your name goes on the club house wall. ${coins} coins are yours, too.`, [{ ...back, label: 'Celebrate in town' }]);
     }
-    const spare = ballsLeft(this.state);
-    say('You won!', `You beat the ${this.rival.name} with ${spare === 1 ? 'one ball' : `${spare} balls`} to spare and earned ${coins} coins.`, [back]);
+    say('You won!', `You beat the ${this.rival.name} with ${plural(ballsLeft(this.state), 'ball')} to spare and earned ${coins} coins.`, [back]);
   }
 
   // ---------- what the interface shows ----------
@@ -358,13 +415,18 @@ export class MatchMode implements Mode {
     const left = ballsLeft(this.state);
     const { touch } = this.engine.input;
     const step: MatchHud['bowlStep'] = this.phase.name === 'ready' ? 'aim' : this.phase.name === 'runUp' ? (this.accuracy === null ? 'meter' : 'locked') : 'live';
+    const running = this.phase.name === 'play' ? this.phase.running : null;
+    const run: MatchHud['run'] = !running ? null : running.startedAt === null ? 'ready' : running.again ? 'again' : 'running';
     let hint = '';
-    if (this.batting) {
+    if (running) {
+      if (this.phase.name === 'play' && this.phase.thrown) hint = 'Here comes the throw!';
+      else if (this.ballsFaced < 4) hint = touch ? 'Tap Run if you can beat the throw' : 'Press Space to run if you can beat the throw';
+    } else if (this.batting) {
       if (this.ballsFaced < 4) hint = touch ? 'Swipe where you want the ball to go, just as the ring closes' : 'Hold an arrow key to aim. Press Space as the ring closes';
     } else if (step === 'aim') hint = touch ? 'Drag to aim, then tap Bowl' : 'Drag or use arrow keys to aim. Space to bowl';
     else if (step === 'meter') hint = 'Stop it in the green';
-    const info = this.batting ? `${runsNeeded(this.state)} to win, ${left} balls` : `${this.rival.name}, ${left} balls left`;
-    setGame({ match: { score: `${innings.runs}/${innings.wickets}`, info, log: innings.log.slice(-6), hint, role: this.batting ? 'bat' : 'bowl', inTheAir: this.inTheAir, bowlKind: this.bowlKind, bowlStep: step } });
+    const info = this.batting ? `${runsNeeded(this.state)} to win, ${plural(left, 'ball')}` : `${this.rival.name}, ${plural(left, 'ball')} left`;
+    setGame({ match: { score: `${innings.runs}/${innings.wickets}`, info, log: innings.log.slice(-6), hint, role: this.batting ? 'bat' : 'bowl', inTheAir: this.inTheAir, bowlKind: this.bowlKind, bowlStep: step, run } });
     this.engine.world.showScore(this.batting ? 'Saltwick' : this.rival.name, `${innings.runs} / ${innings.wickets}`, this.batting ? `Target ${this.state.target}` : `${left} balls left`);
   }
 }

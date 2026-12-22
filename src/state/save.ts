@@ -1,3 +1,5 @@
+import type { DailyRecord } from '@/content/daily';
+import type { DifficultyId } from '@/content/difficulty';
 import type { ErrandId } from '@/content/errands';
 
 export interface SaveData {
@@ -12,8 +14,10 @@ export interface SaveData {
   balls: number[];
   errands: ErrandId[];
   muted: boolean;
+  difficulty: DifficultyId;
+  daily: DailyRecord;
 }
-export const newSave = (): SaveData => ({ version: 1, coins: 0, bat: 0, gloves: false, boots: false, beaten: 0, practised: false, metNell: false, balls: [], errands: [], muted: false });
+export const newSave = (): SaveData => ({ version: 1, coins: 0, bat: 0, gloves: false, boots: false, beaten: 0, practised: false, metNell: false, balls: [], errands: [], muted: false, difficulty: 'normal', daily: { lastWon: null, streak: 0 } });
 
 /** Swap this for an API client to get accounts and cloud saves. Nothing else has to change. */
 export interface SaveStorage { load(): Promise<Partial<SaveData> | null>; store(data: SaveData): Promise<void> }

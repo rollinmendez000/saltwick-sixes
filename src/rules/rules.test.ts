@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { challengeFor, currentStreak, dayBefore, recordWin } from '@/content/daily';
+import { DIFFICULTIES, type DifficultyId } from '@/content/difficulty';
 import { FIELD_SETTINGS, RIVALS } from '@/content/rivals';
 import {
-  applyBall, ballsLeft, bell, clamp, createDelivery, createMatch, createPractice, pick, planPlayerDelivery, planRivalDelivery,
-  planRivalShot, playShot, resolvePlay, seeded, startChase, traceFlight, type MatchState, type Rng,
+  advanceRuns, applyBall, ballsLeft, bell, callRun, clamp, createChase, createDelivery, createMatch, pick, planPlayerDelivery, planRivalDelivery,
+  planRivalShot, playShot, finishRuns, noRuns, resolvePlay, RUN_SECONDS, seeded, startChase, traceFlight, type MatchState, type Rng,
 } from '.';
 
 const straight = { kind: 'quick', bounceX: 0, bounceZ: 5, speed: 17, swing: 0, turn: 0 } as const;
@@ -53,18 +55,20 @@ describe('scoring', () => {
     expect(bowlOut(applyBall(chase, runs(4))).status).toBe('tied');
   });
   it('fails net practice after six balls', () => {
-    let s = createPractice(12);
+    let s = createChase(12, 6);
     for (let i = 0; i < 6; i++) s = applyBall(s, runs(1));
     expect(s.status).toBe('lost');
   });
 });
 
 /** Plays whole matches with a stand-in player whose timing is off by `error` seconds on average. */
-function winRate(rng: Rng, index: number, power: number, room: number, error: number, games = 300) {
-  const team = RIVALS[index]!;
+function winRate(rng: Rng, index: number, power: number, room: number, error: number, { games = 300, level = 'normal' as DifficultyId, start = null as (() => MatchState) | null } = {}) {
+  const rules = DIFFICULTIES[level];
+  const base = RIVALS[index]!;
+  const team = { ...base, pace: base.pace * rules.pace, batting: base.batting * rules.rivalBatting };
   let wins = 0;
   for (let g = 0; g < games; g++) {
-    let s = createMatch(team.overs);
+    let s = start ? start() : createMatch(team.overs);
     while (s.status === 'playing' || s.status === 'break') {
       if (s.status === 'break') s = startChase(s);
       const mine = s.innings === 'player';
@@ -77,7 +81,7 @@ function winRate(rng: Rng, index: number, power: number, room: number, error: nu
       const d = createDelivery(plan);
       if (d.isWide && !mine) { s = applyBall(s, { kind: 'wide' }); continue; }
       const at = d.at(d.hitTime);
-      const hit = playShot(rng, shot, at, shot.power, mine ? room : 1);
+      const hit = playShot(rng, shot, at, shot.power, mine ? room * rules.room : 1);
       if (!hit) { s = applyBall(s, d.hitsStumps ? { kind: 'out' } : runsOf(0)); continue; }
       const play = resolvePlay(rng, traceFlight(at, hit.velocity), field, mine ? team.fieldSpeed : 6, mine ? 0.8 + team.batting * 0.08 : 0.9);
       s = applyBall(s, play.kind === 'caught' ? { kind: 'out' } : runsOf(play.runs));
@@ -121,5 +125,52 @@ describe('balance', () => {
       expect(careful).toBeGreaterThan(0.6);
       expect(careless).toBeLessThan(careful - 0.15);
     });
+  });
+  it('makes easy clearly easier and hard clearly harder', () => {
+    for (const i of [1, 4]) {
+      const [easy, normal, hard] = (['easy', 'normal', 'hard'] as const).map((level) => winRate(seeded(3), i, 1.07, 1, 0.09, { level }));
+      console.info(`${RIVALS[i]!.name}: easy ${easy!.toFixed(2)}, normal ${normal!.toFixed(2)}, hard ${hard!.toFixed(2)}`);
+      expect(easy).toBeGreaterThan(normal! + 0.05);
+      expect(hard).toBeLessThan(normal! - 0.05);
+    }
+  });
+});
+
+describe('calling runs', () => {
+  it('scores a run once the batters are across', () => {
+    expect(finishRuns(callRun(noRuns(), 0.5), 0.5 + RUN_SECONDS)).toEqual({ runs: 1, runOut: false });
+  });
+  it('runs the batters out when the ball beats them, keeping finished runs', () => {
+    const second = callRun(callRun(noRuns(), 0.2), 0.8);
+    expect(finishRuns(second, 0.2 + RUN_SECONDS * 1.5)).toEqual({ runs: 1, runOut: true });
+  });
+  it('lets a diving batter in, and lets you change your mind about another', () => {
+    expect(finishRuns(callRun(noRuns(), 0), RUN_SECONDS * 0.95)).toEqual({ runs: 1, runOut: false });
+    const stay = callRun(callRun(callRun(noRuns(), 0), 0.4), 0.9);
+    expect(advanceRuns(stay, 9)).toEqual({ completed: 1, startedAt: null, again: false });
+  });
+  it('counts finished runs when the last pair is run out, even if they win the match', () => {
+    expect(applyBall(createChase(2, 6, 1), { kind: 'out', runs: 2 }).status).toBe('won');
+  });
+});
+
+describe('daily challenge', () => {
+  const days = Array.from({ length: 60 }, (_, i) => { const d = new Date(2027, 0, 1 + i); return `2027-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
+  it('is the same all day and changes between days', () => {
+    expect(challengeFor(days[0]!)).toEqual(challengeFor(days[0]!));
+    expect(new Set(days.map((d) => JSON.stringify({ ...challengeFor(d), key: '', seed: 0 }))).size).toBeGreaterThan(15);
+  });
+  it('is always winnable but never a gift', () => {
+    const rates = days.map((d) => { const c = challengeFor(d); return winRate(seeded(5), c.rival, 1, 1, 0.055, { games: 120, start: () => createChase(c.target, c.balls, c.wickets) }); });
+    console.info(`daily: ${Math.min(...rates).toFixed(2)} to ${Math.max(...rates).toFixed(2)}, average ${(rates.reduce((a, b) => a + b) / rates.length).toFixed(2)}`);
+    expect(Math.min(...rates)).toBeGreaterThan(0.3);
+    expect(Math.max(...rates)).toBeLessThan(0.93);
+  });
+  it('builds a streak on consecutive days and drops it after a miss', () => {
+    expect(dayBefore('2027-03-01')).toBe('2027-02-28');
+    const two = recordWin(recordWin({ lastWon: null, streak: 0 }, '2026-12-31'), '2027-01-01');
+    expect(two.streak).toBe(2);
+    expect(recordWin(two, '2027-01-01').streak).toBe(2);
+    expect(currentStreak(two, '2027-01-03')).toBe(0);
   });
 });

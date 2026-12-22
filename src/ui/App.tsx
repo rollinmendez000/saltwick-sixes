@@ -37,7 +37,7 @@ export function App() {
   return (
     <>
       <canvas ref={canvas} className="view" aria-label="Game view" />
-      {(screen === 'loading' || screen === 'title' || screen === 'unsupported') && <TitleScreen screen={screen} onPlay={() => engine?.begin()} />}
+      {(screen === 'loading' || screen === 'title' || screen === 'unsupported') && <TitleScreen screen={screen} onPlay={() => engine?.begin()} onDaily={() => engine?.playMatch('daily')} />}
       {screen === 'town' && engine && <TownScreen engine={engine} />}
       {screen === 'match' && engine && <MatchScreen engine={engine} />}
       <div className="callout" aria-live="polite">{callout && <div key={callout.id}>{callout.big}{callout.small && <small>{callout.small}</small>}</div>}</div>

@@ -2,6 +2,7 @@ import { test, type Page } from '@playwright/test';
 import { expect, fade, newPlayer, open, picture, VETERAN } from './helpers';
 
 test('a whole match between two devices, with a dropped connection', async ({ browser }) => {
+  test.setTimeout(240_000);
   const [host, guest] = [await newPlayer(browser), await newPlayer(browser)];
   const errors = [await open(host, { save: VETERAN }), await open(guest, { save: VETERAN })];
   await host.getByRole('button', { name: 'Continue' }).click();
@@ -22,12 +23,22 @@ test('a whole match between two devices, with a dropped connection', async ({ br
 
   const state = (p: Page) => p.evaluate(() => JSON.stringify(window.saltwick.match.state));
   const done = (p: Page) => p.getByRole('button', { name: 'Rematch' }).isVisible();
-  for (let i = 0; i < 400 && !((await done(host)) && (await done(guest))); i++) {
-    for (const p of [host, guest]) await p.evaluate(() => { window.playOn(90); });
-    if (i === 12) await guest.evaluate(() => window.saltwick.online.socket.close());
-    if (i === 14) await picture(guest, 'online-play');
+  const balls = (p: Page) => p.evaluate(() => { const { rivals, player } = window.saltwick.match.state; return rivals.log.length + player.log.length; });
+  let last = { balls: 0, turn: 0 };
+  let dropped = false;
+  for (let turn = 0; !((await done(host)) && (await done(guest))); turn++) {
+    for (const p of [host, guest]) await p.evaluate(() => { window.playOn(150); });
+    const played = (await balls(host)) + (await balls(guest));
+    if (played > last.balls) last = { balls: played, turn };
+    expect(turn - last.turn, `stuck after ${played} balls`).toBeLessThan(150); // each match length differs, but play must keep moving
+    if (played >= 5 && !dropped) {
+      dropped = true;
+      await guest.evaluate(() => window.saltwick.online.socket.close());
+      await picture(guest, 'online-play');
+    }
     await host.waitForTimeout(25);
   }
+  expect(dropped).toBe(true);
   expect(await state(host)).toBe(await state(guest)); // both devices agree on every ball
   await picture(host, 'online-result');
   await host.getByRole('button', { name: 'Rematch' }).click();

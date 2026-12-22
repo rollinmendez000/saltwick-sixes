@@ -1,11 +1,12 @@
 import type * as THREE from 'three';
+import { findOutfit } from '@/content/outfits';
 import { RIVALS } from '@/content/rivals';
 import { ALL_BALLS_COINS, LOST_BALLS, LOST_BALL_COINS, STROLLS, TIPS, TOWNSFOLK, type Townsperson } from '@/content/town';
 import { Batch } from '@/engine/Batch';
 import type { Engine } from '@/engine/Engine';
 import { choose, clamp, flatDistance, lerp, random, turnBetween } from '@/engine/math';
 import type { Spot } from '@/rules/types';
-import { callout, game, isPaused, say, setGame, updateSave } from '@/state/store';
+import { awardTrophy, callout, game, isPaused, say, setGame, updateSave } from '@/state/store';
 import { Person } from '@/world/Person';
 import { talkTo } from './conversations';
 import { ErrandRunner } from './ErrandRunner';
@@ -16,7 +17,9 @@ const STICK_RADIUS = 50;
 interface Local { person: Person; route: readonly [Spot, Spot]; heading: 0 | 1; wait: number }
 
 export class ExploreMode implements Mode {
-  private me = new Person({ shirt: '#ff6246', hair: '#3a2a22', hat: 'cap', cap: '#0a6c7a', skin: '#d99a6c' });
+  private me: Person;
+  private wearing = '';
+  private untilTrophy = 1.5;
   private folk: { data: Townsperson; person: Person }[];
   private locals: Local[];
   private lostBalls: THREE.Mesh[];
@@ -32,13 +35,14 @@ export class ExploreMode implements Mode {
 
   constructor(private engine: Engine) {
     const { scene } = engine;
+    this.me = this.dress(game().save.outfit);
     this.errands = new ErrandRunner(engine);
     this.folk = TOWNSFOLK.map((data) => ({ data, person: new Person(data.look).place(data.x, data.z) }));
     this.locals = STROLLS.map((route, i) => ({
       person: new Person({ hat: i % 2 ? 'straw' : undefined, longHair: i % 3 === 0, legs: choose(['#3d7f8c', '#5b6d8a', '#fff8ec']) }).place(route[0].x, route[0].z),
       route, heading: 1, wait: 0,
     }));
-    for (const p of [this.me, ...this.folk.map((f) => f.person), ...this.locals.map((l) => l.person)]) scene.add(p.group);
+    for (const p of [...this.folk.map((f) => f.person), ...this.locals.map((l) => l.person)]) scene.add(p.group);
     this.lostBalls = LOST_BALLS.map(({ x, z }) => {
       const ball = new Batch().add('sphere', '#d3322a', [0, 0, 0], [0.3, 0.3, 0.3]).add('cylinder', '#ffffff', [0, 0, 0], [0.31, 0.05, 0.31]).build();
       ball.position.set(x, 0.8, z);
@@ -48,6 +52,20 @@ export class ExploreMode implements Mode {
     this.marker = new Batch().add('cone', '#ff6246', [0, 0, 0], [0.34, 0.7, 0.34], [Math.PI, 0, 0]).add('cylinder', '#ffffff', [0, 0.4, 0], [0.36, 0.1, 0.36]).build({ shadows: false });
     scene.add(this.marker);
     this.showCast(false); // a match can start straight from the title screen
+  }
+
+  /** Puts the player in an outfit, keeping them where they stand. */
+  private dress(id: string) {
+    const { shirt, trim, cap } = findOutfit(id);
+    const person = new Person({ shirt, trim, cap, hat: 'cap', hair: '#3a2a22', skin: '#d99a6c' });
+    if (this.me) {
+      person.group.position.copy(this.me.position);
+      person.group.rotation.copy(this.me.group.rotation);
+      this.me.dispose();
+    }
+    this.engine.scene.add(person.group);
+    this.wearing = id;
+    return person;
   }
 
   enter() {
@@ -77,6 +95,11 @@ export class ExploreMode implements Mode {
 
   update(dt: number, time: number) {
     if (isPaused()) this.release();
+    if (game().save.outfit !== this.wearing) this.me = this.dress(game().save.outfit);
+    if (!isPaused() && !game().callout && (this.untilTrophy -= dt) < 0) { // one at a time, and only when nothing else is on screen
+      this.untilTrophy = 1;
+      if (awardTrophy()) this.engine.audio.win();
+    }
     this.walk(dt);
     for (const { person } of this.folk) person.animate(0, dt);
     this.locals.forEach((l) => this.stroll(l, dt));

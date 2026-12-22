@@ -25,6 +25,8 @@ export class Crowd {
     scene.add(this.bodies, this.heads);
     this.draw(0);
   }
+  /** A thinner crowd is quicker to draw on older phones. */
+  thin(on: boolean) { this.bodies.count = this.heads.count = on ? COUNT / 2 : COUNT; }
   cheer(seconds: number) { this.excitement = seconds; }
   update(dt: number, time: number) {
     if (this.excitement <= 0) return;

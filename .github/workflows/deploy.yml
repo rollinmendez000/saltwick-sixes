@@ -9,22 +9,70 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
+      - run: npm run typecheck
       - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:play
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: play-test-pictures, path: test-results, retention-days: 7, if-no-files-found: ignore }
+
+  # Deploys the match server when the two Cloudflare secrets are set. Without them the
+  # game still deploys, with online matches, the leaderboard and cloud saves hidden.
+  server:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - if: env.CLOUDFLARE_API_TOKEN == ''
+        run: echo "No Cloudflare secrets, so the online features stay off. See the README." >> "$GITHUB_STEP_SUMMARY"
+      - if: env.CLOUDFLARE_API_TOKEN != ''
+        uses: actions/checkout@v4
+      - if: env.CLOUDFLARE_API_TOKEN != ''
+        uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - if: env.CLOUDFLARE_API_TOKEN != ''
+        run: npm ci
+      - id: deploy
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run server:deploy 2>&1 | tee deploy.log
+          url=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          test -n "$url" || { echo "::error::The server was deployed, but no workers.dev address was found"; exit 1; }
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Match server: $url" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
       - run: npm run build
+        env:
+          VITE_SERVER_URL: ${{ needs.server.outputs.url }}
       - uses: actions/upload-pages-artifact@v3
-        if: github.ref == 'refs/heads/main'
         with: { path: dist }
 
   deploy:
     needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions: { pages: write, id-token: write }
     concurrency: { group: pages, cancel-in-progress: false }

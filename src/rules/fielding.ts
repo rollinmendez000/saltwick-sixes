@@ -9,6 +9,12 @@ const REACH = 0.8;
 const RUN_START = 0.35;
 const RUN_TIME = 1.75;
 
+/** At most this many fielders may stand outside the inner circle. */
+export const MAX_DEEP = 5;
+export const INNER_CIRCLE = 30.5;
+export const isDeep = (s: Spot) => Math.hypot(s.x, s.z) > INNER_CIRCLE;
+export const isLegalField = (field: readonly Spot[]) => field.length === 8 && field.filter(isDeep).length <= MAX_DEEP && field.every((s) => Math.hypot(s.x, s.z) < BOUNDARY);
+
 export interface PathPoint extends Vec3 { speed: number }
 export interface Flight {
   path: PathPoint[];

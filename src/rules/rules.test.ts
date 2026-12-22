@@ -6,6 +6,8 @@ import {
   advanceRuns, applyBall, ballsLeft, bell, callRun, clamp, createChase, createDelivery, createMatch, pick, planPlayerDelivery, planRivalDelivery,
   planRivalShot, playShot, finishRuns, noRuns, resolvePlay, RUN_SECONDS, seeded, startChase, traceFlight, type MatchState, type Rng,
 } from '.';
+import { FIELDS } from '@/content/rivals';
+import { afterBowling, isLegalField, judgeShot, noStats, type BowlKind } from '.';
 
 const straight = { kind: 'quick', bounceX: 0, bounceZ: 5, speed: 17, swing: 0, turn: 0 } as const;
 
@@ -74,10 +76,10 @@ function winRate(rng: Rng, index: number, power: number, room: number, error: nu
       const mine = s.innings === 'player';
       const field = [...pick(rng, FIELD_SETTINGS), { x: 0.75, z: -8 }, { x: 0.5, z: 15.5 }];
       const accuracy = clamp(0.7 + bell(rng) * 0.2, 0, 1);
-      const plan = mine ? planRivalDelivery(rng, team.pace) : planPlayerDelivery(rng, pick(rng, ['quick', 'cutter', 'looper'] as const), 0.1, 4.2, accuracy);
+      const plan = mine ? planRivalDelivery(rng, team) : planPlayerDelivery(rng, pick(rng, ['quick', 'cutter', 'looper', 'yorker', 'bouncer'] as const), 0.1, 4.2, accuracy);
       const shot = mine
         ? { early: bell(rng) * error, aim: bell(rng) * 0.8, inTheAir: rng() < 0.35, power }
-        : planRivalShot(rng, plan, accuracy, 0, team, ballsLeft(s));
+        : planRivalShot(rng, plan, accuracy, 0, team, ballsLeft(s), field.slice(0, 8));
       const d = createDelivery(plan);
       if (d.isWide && !mine) { s = applyBall(s, { kind: 'wide' }); continue; }
       const at = d.at(d.hitTime);
@@ -133,6 +135,53 @@ describe('balance', () => {
       expect(easy).toBeGreaterThan(normal! + 0.05);
       expect(hard).toBeLessThan(normal! - 0.05);
     }
+  });
+});
+
+describe('new deliveries, shots and fields', () => {
+  const at = (kind: BowlKind) => { const d = createDelivery(planPlayerDelivery(seeded(4), kind, 0, 4.2, 1)); return { d, y: d.at(d.hitTime).y }; };
+  it('keeps yorkers low and bouncers high', () => {
+    expect(at('yorker').y).toBeLessThan(0.36);
+    expect(at('yorker').d.hitsStumps).toBe(true);
+    expect(at('bouncer').y).toBeGreaterThan(1.15);
+    expect(at('bouncer').d.hitsStumps).toBe(false);
+  });
+  it('rewards the right shot for the ball', () => {
+    const high = { x: 0, y: 1.5, z: 7.4 };
+    expect(judgeShot({ aim: -1.5, inTheAir: false }, high)).toEqual({ name: 'pull', fit: 1 });
+    expect(judgeShot({ aim: 0, inTheAir: false }, high).fit).toBeLessThan(1);
+    expect(judgeShot({ aim: 1.4, inTheAir: false }, { ...high, y: 0.2 }).fit).toBeLessThan(1);
+  });
+  it('makes every delivery worth bowling', () => {
+    const rng = seeded(8);
+    const cost = (kind: BowlKind) => {
+      let runs = 0, outs = 0;
+      for (let i = 0; i < 3000; i++) {
+        const field = [...FIELDS[0]!.spots, { x: 0.75, z: -8 }, { x: 0.5, z: 15.5 }];
+        const accuracy = clamp(0.7 + bell(rng) * 0.2, 0, 1);
+        const plan = planPlayerDelivery(rng, kind, 0.1, 4.2, accuracy);
+        const shot = planRivalShot(rng, plan, accuracy, i % 2, RIVALS[2]!, 9, FIELDS[0]!.spots);
+        const d = createDelivery(plan);
+        const ball = d.at(d.hitTime);
+        const hit = playShot(rng, shot, ball, shot.power, 1);
+        if (!hit) { if (d.hitsStumps) outs++; continue; }
+        const play = resolvePlay(rng, traceFlight(ball, hit.velocity), field, 6, 0.9);
+        if (play.kind === 'caught') outs++;
+        runs += play.runs;
+      }
+      return { runs: runs / 3000, outs: outs / 3000 };
+    };
+    for (const kind of ['quick', 'cutter', 'looper', 'yorker', 'bouncer'] as const) {
+      const c = cost(kind);
+      console.info(`${kind}: ${c.runs.toFixed(2)} runs, ${c.outs.toFixed(2)} wickets a ball`);
+      expect(c.runs).toBeLessThan(2.6);
+      expect(c.outs).toBeGreaterThan(0.07);
+    }
+  });
+  it('has only legal preset fields', () => FIELDS.forEach((f) => expect(isLegalField(f.spots)).toBe(true)));
+  it('spots a hat-trick, even with a wide in between', () => {
+    expect(afterBowling(noStats(), ['W', 'W', 'wd', 'W']).hatTricks).toBe(1);
+    expect(afterBowling(noStats(), ['W', '1', 'W']).hatTricks).toBe(0);
   });
 });
 

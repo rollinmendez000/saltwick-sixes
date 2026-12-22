@@ -1,5 +1,6 @@
 import { ERRANDS, type ErrandId } from '@/content/errands';
 import { RIVALS } from '@/content/rivals';
+import { OUTFITS } from '@/content/outfits';
 import { BATS, BOOTS, GLOVES } from '@/content/shop';
 import type { TownsfolkId, Townsperson } from '@/content/town';
 import type { Engine } from '@/engine/Engine';
@@ -10,14 +11,14 @@ import type { ErrandRunner } from './ErrandRunner';
 const later = (label = 'Not now'): DialogOption => ({ label, quiet: true });
 
 export function talkTo(person: Townsperson, engine: Engine, errands: ErrandRunner) {
-  if (errands.busy && person.id !== 'ivy') return say(person.name, person.id === 'nell' ? 'Finish that errand first. The pitch isn’t going anywhere.' : 'You look busy. Come back when you’re done.');
-  const talks: Partial<Record<TownsfolkId, () => void>> = { nell: () => captain(person, engine), ivy: () => shop(person, engine) };
+  if (errands.busy && person.id !== 'ivy' && person.id !== 'vera') return say(person.name, person.id === 'nell' ? 'Finish that errand first. The pitch isn’t going anywhere.' : 'You look busy. Come back when you’re done.');
+  const talks: Partial<Record<TownsfolkId, () => void>> = { nell: () => captain(person, engine), ivy: () => shop(person, engine), vera: () => outfitter(person, engine) };
   const talk = talks[person.id];
   if (talk) return talk();
   const id = (Object.keys(ERRANDS) as ErrandId[]).find((e) => ERRANDS[e].giver === person.id)!;
   const errand = ERRANDS[id];
   const done = game().save.errands.includes(id);
-  if (done && !errand.again) return say(person.name, 'Cap’s still on my head, thanks to you. I’ve glued it.');
+  if (done && !errand.again) return say(person.name, errand.settled ?? errand.done);
   say(person.name, done ? errand.again! : errand.ask, [{ label: errand.accept, onPick: () => errands.start(id) }, later()]);
 }
 
@@ -53,4 +54,22 @@ function shop({ name }: Townsperson, engine: Engine) {
     ...(save.boots ? [] : [item(BOOTS.name, BOOTS.cost, BOOTS.blurb, { boots: true })]),
   ];
   say(name, stock.length ? `Everything here is made by hand. You have ${save.coins} coins.` : 'You’ve bought the whole shop. I’m off for a cup of tea.', [...stock, later('Bye')]);
+}
+
+function outfitter({ name }: Townsperson, engine: Engine) {
+  const { save } = game();
+  const offers = OUTFITS.filter((o) => o.id !== save.outfit && (!o.champion || save.beaten >= RIVALS.length)).map((o): DialogOption => {
+    const owned = save.outfits.includes(o.id) || o.cost === 0;
+    return {
+      label: owned ? `Wear ${o.name}` : `${o.name}, ${o.cost} coins`,
+      disabled: !owned && save.coins < o.cost,
+      onPick: () => {
+        const now = game().save;
+        updateSave({ outfit: o.id, outfits: [...new Set([...now.outfits, o.id])], coins: now.coins - (owned ? 0 : o.cost) });
+        engine.audio.win();
+        say(name, 'Very smart. You’ll wear it to bat for Saltwick, too.', [{ label: 'Try another', onPick: () => outfitter({ name } as Townsperson, engine) }, later('Done')]);
+      },
+    };
+  });
+  say(name, `Clothes that survive salt, sand and sliding catches. You have ${save.coins} coins.`, [...offers, later('Bye')]);
 }

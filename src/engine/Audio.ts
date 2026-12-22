@@ -7,6 +7,7 @@ export class Audio {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private crowd!: GainNode;
+  private rain!: GainNode;
   private noise!: AudioBuffer;
   private nextTune = 3;
   private muted = false;
@@ -34,6 +35,7 @@ export class Audio {
       swell.connect(depth).connect(sea.gain);
       swell.start();
       this.crowd = this.loop(950, 0);
+      this.rain = this.loop(2600, 0);
       this.setMuted(this.muted);
     } catch { this.ctx = null; }
   }
@@ -84,7 +86,10 @@ export class Audio {
   wicket() { [900, 700, 1100].forEach((f, i) => this.tone(f, 0.07, 'square', 0.12, i * 0.05)); }
   win() { [392, 494, 587, 784, 988].forEach((f, i) => this.tone(f, 0.35, 'triangle', 0.2, i * 0.13)); }
   lose() { [392, 330, 262].forEach((f, i) => this.tone(f, 0.35, 'triangle', 0.18, i * 0.2)); }
+  bark() { this.tone(420, 0.09, 'square', 0.09, 0, 210); this.tone(460, 0.1, 'square', 0.09, 0.17, 220); }
   gull() { this.tone(1500, 0.18, 'sawtooth', 0.05, 0, 900); this.tone(1400, 0.2, 'sawtooth', 0.05, 0.22, 850); }
+
+  setRain(amount: number) { if (this.ctx) this.rain.gain.value = amount * 0.5; }
 
   cheer(volume: number) {
     if (!this.ctx) return;

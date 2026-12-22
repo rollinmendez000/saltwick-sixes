@@ -6,3 +6,4 @@ export * from './pitch';
 export * from './random';
 export * from './types';
 export * from './running';
+export * from './stats';

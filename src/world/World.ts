@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Batch } from '@/engine/Batch';
-import { choose, clamp, prefersCalm, random } from '@/engine/math';
+import { choose, prefersCalm, random } from '@/engine/math';
+import { Atmosphere } from './Atmosphere';
 import { buildGround } from './buildGround';
 import { buildTown } from './buildTown';
 import { Colliders } from './Colliders';
@@ -10,6 +11,7 @@ import { Crowd } from './Crowd';
 export class World {
   readonly solid = new Colliders();
   readonly crowd: Crowd;
+  readonly sky: Atmosphere;
   private sea: THREE.Mesh<THREE.PlaneGeometry>;
   private seaRest: Float32Array;
   private foam: THREE.Mesh;
@@ -18,9 +20,9 @@ export class World {
   private boardTexture: THREE.CanvasTexture;
 
   constructor(scene: THREE.Scene) {
-    scene.add(this.makeSky());
     buildGround(scene);
-    buildTown(scene, this.solid);
+    const { lamps, lighthouse } = buildTown(scene, this.solid);
+    this.sky = new Atmosphere(scene, lamps, lighthouse);
     this.crowd = new Crowd(scene);
 
     this.sea = new THREE.Mesh(new THREE.PlaneGeometry(700, 360, 70, 36), new THREE.MeshPhongMaterial({ color: '#1f9fb0', flatShading: true, shininess: 60, specular: '#5fb8bb' }));
@@ -37,7 +39,7 @@ export class World {
       const puff = new Batch();
       for (let k = 0; k < 5; k++) puff.add('rock', '#ffffff', [k * 7 - 14, random(-1, 2), random(-3, 3)], [random(5, 9), random(3, 5), random(4, 7)]);
       const cloud = puff.build({ shadows: false });
-      cloud.material = new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#a9c6cc', fog: false });
+      cloud.material = this.sky.cloudMaterial;
       cloud.position.set(random(-330, 330), random(85, 150), choose([-1, 1]) * random(170, 330));
       this.clouds.push(cloud);
       scene.add(cloud);
@@ -70,7 +72,8 @@ export class World {
     this.boardTexture.needsUpdate = true;
   }
 
-  update(dt: number, time: number) {
+  update(dt: number, time: number, camera: THREE.Camera) {
+    this.sky.update(dt, camera);
     this.crowd.update(dt, time);
     if (prefersCalm) return;
     this.moveSea(time);
@@ -84,18 +87,5 @@ export class World {
       position.setZ(i, Math.sin(this.seaRest[i * 3]! * 0.09 + time * 1.1) * 0.3 + Math.sin(this.seaRest[i * 3 + 1]! * 0.16 + time * 0.8) * 0.3);
     }
     position.needsUpdate = true;
-  }
-
-  private makeSky() {
-    const g = new THREE.SphereGeometry(500, 24, 24);
-    const [low, mid, top] = ['#ffe9c9', '#cdf0ee', '#3aa6cc'].map((c) => new THREE.Color(c)) as [THREE.Color, THREE.Color, THREE.Color];
-    const position = g.getAttribute('position');
-    const colours: number[] = [];
-    for (let i = 0; i < position.count; i++) {
-      const h = clamp(position.getY(i) / 340, 0, 1);
-      colours.push(...low.clone().lerp(mid, clamp(h * 6, 0, 1)).lerp(top, h).toArray());
-    }
-    g.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
-    return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false }));
   }
 }

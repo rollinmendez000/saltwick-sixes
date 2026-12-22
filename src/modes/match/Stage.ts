@@ -1,10 +1,9 @@
 import * as THREE from 'three';
-import { FIELD_SETTINGS, HOME_KIT, type Kit } from '@/content/rivals';
+import { FIELDS, type Kit } from '@/content/rivals';
 import { Batch } from '@/engine/Batch';
 import { clamp, lerp, random } from '@/engine/math';
 import { STUMPS_Z } from '@/rules/pitch';
 import type { PathPoint } from '@/rules/fielding';
-import { pick, type Rng } from '@/rules/random';
 import type { Spot, Vec3 } from '@/rules/types';
 import { Person } from '@/world/Person';
 
@@ -39,7 +38,7 @@ export class Stage {
   private trail = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRAIL * 3), 3)), new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.75 }));
   private stumps: THREE.Group[] = [];
   private flying: { part: THREE.Object3D; speed: number; spin: number }[] = [];
-  private setting: Spot[] = FIELD_SETTINGS[0]!;
+  private setting: readonly Spot[] = FIELDS[0]!.spots;
 
   constructor(private scene: THREE.Scene) {
     this.ball.castShadow = true;
@@ -61,14 +60,13 @@ export class Stage {
     this.clearBall();
   }
 
-  cast(rivalKit: Kit, playerBats: boolean, batColour: string) {
+  cast(fieldKit: Kit, batKit: Kit, batColour: string) {
     this.dismiss();
-    const [fieldKit, batKit] = playerBats ? [rivalKit, HOME_KIT] : [HOME_KIT, rivalKit];
     this.fielders = Array.from({ length: 10 }, () => new Person({ ...fieldKit, hat: 'cap' }));
     this.umpire = new Person({ shirt: '#ffffff', trim: '#2b3a40', legs: '#2b3a40', hat: 'straw' }).place(-1.9, -11.5);
     this.striker = new Person({ ...batKit, hat: 'helmet', pads: true, gloves: '#ffffff' });
     this.runner = new Person({ ...batKit, hat: 'helmet', pads: true, gloves: '#ffffff' });
-    this.bat = makeBat(playerBats ? batColour : '#efd9a6');
+    this.bat = makeBat(batColour);
     this.striker.group.add(this.bat);
     this.runner.group.add(makeBat('#efd9a6'));
     for (const p of this.everyone()) this.scene.add(p.group);
@@ -81,9 +79,14 @@ export class Stage {
     this.resetStumps();
   }
 
-  /** Puts everyone back for the next ball. Pass an Rng to pick a new field. */
-  takeGuard(newField: Rng | null, hideKeeper: boolean) {
-    if (newField) this.setting = pick(newField, FIELD_SETTINGS);
+  setField(spots: readonly Spot[]) {
+    this.setting = spots;
+    this.fielders.slice(0, BOWLER).forEach((p, i) => p.place(spots[i]!.x, spots[i]!.z).face(0, 8));
+  }
+  get field() { return this.setting; }
+
+  /** Puts everyone back for the next ball. */
+  takeGuard(hideKeeper: boolean) {
     this.fielders.forEach((p, i) => {
       const spot = i < BOWLER ? this.setting[i]! : i === BOWLER ? { x: 0.75, z: -16 } : { x: 0.5, z: 15.5 };
       p.place(spot.x, spot.z).face(0, 8);
@@ -94,6 +97,13 @@ export class Stage {
     this.runner.place(-1.5, -8.6).group.rotation.y = 0.2;
     this.bat.rotation.z = -0.35;
     this.clearBall();
+    this.resetStumps();
+  }
+  /** For replays: everyone back to where they stood when the ball was hit. */
+  rewind(from: readonly Spot[]) {
+    this.fielders.forEach((p, i) => p.place(from[i]!.x, from[i]!.z).group.visible = true);
+    this.striker.place(-0.8, 7.7).group.rotation.y = Math.PI / 2;
+    this.runner.place(-1.5, -8.6).group.rotation.y = 0.2;
     this.resetStumps();
   }
   spots(): Spot[] { return this.fielders.map((p) => ({ x: p.position.x, z: p.position.z })); }
@@ -148,7 +158,7 @@ export class Stage {
 
   /** end 0 is the bowler's, end 1 is the batter's. */
   knockStumps(end: 0 | 1) { this.flying = this.stumps[end]!.children.map((part, i) => ({ part, speed: random(2, 5), spin: (i - 1) * 2 })); }
-  private resetStumps() {
+  resetStumps() {
     this.flying = [];
     for (const set of this.stumps) for (const p of set.children) { p.rotation.set(0, 0, 0); p.position.y = p.position.z = 0; }
   }

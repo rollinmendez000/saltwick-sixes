@@ -1,6 +1,6 @@
 export interface Vec3 { x: number; y: number; z: number }
 export interface Spot { x: number; z: number }
-export type BowlKind = 'quick' | 'cutter' | 'looper';
+export type BowlKind = 'quick' | 'cutter' | 'looper' | 'yorker' | 'bouncer';
 
 export interface BowlPlan {
   kind: BowlKind;
@@ -22,7 +22,9 @@ export interface Shot {
 
 export type Timing = 'Perfect' | 'Early' | 'Late';
 
-export interface Hit { quality: number; timing: Timing; velocity: Vec3 }
+export interface Hit { shotName: string; quality: number; timing: Timing; velocity: Vec3 }
 
 /** The numbers that make one team harder than another. */
-export interface TeamSkill { pace: number; batting: number; power: number; aggression: number; fieldSpeed: number }
+export interface TeamSkill { pace: number; batting: number; power: number; aggression: number; fieldSpeed: number;
+  /** How often they bowl yorkers and bouncers, from 0 to 1. */
+  tricks: number }

@@ -5,7 +5,8 @@ export type MatchStatus = 'playing' | 'break' | 'won' | 'lost' | 'tied';
 export interface Innings { runs: number; wickets: number; balls: number; log: string[] }
 export interface MatchState {
   /** A 'chase' is one innings of batting towards a fixed target. */
-  format: 'cup' | 'chase';
+  format: 'cup' | 'chase' | 'duel';
+  /** In a duel two people play: 'rivals' is whoever bats first and 'player' is whoever chases. */
   ballsPerInnings: number;
   wicketLimit: number;
   innings: 'rivals' | 'player';
@@ -24,6 +25,8 @@ export function createChase(target: number, balls: number, wickets = Infinity): 
   return { ...createMatch(0), format: 'chase', innings: 'player', ballsPerInnings: balls, wicketLimit: wickets, target };
 }
 
+export const createDuel = (overs: number): MatchState => ({ ...createMatch(overs), format: 'duel' });
+
 export function applyBall(state: MatchState, ball: BallResult): MatchState {
   if (state.status !== 'playing') return state;
   const before = state[state.innings];
@@ -39,7 +42,7 @@ export function applyBall(state: MatchState, ball: BallResult): MatchState {
   if (state.innings === 'rivals') return finished ? { ...next, status: 'break', target: now.runs + 1 } : next;
   if (now.runs >= state.target) return { ...next, status: 'won' };
   if (!finished) return next;
-  return { ...next, status: state.format === 'cup' && now.runs === state.target - 1 ? 'tied' : 'lost' };
+  return { ...next, status: state.format !== 'chase' && now.runs === state.target - 1 ? 'tied' : 'lost' };
 }
 
 export function startChase(state: MatchState): MatchState {

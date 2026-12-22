@@ -18,7 +18,7 @@ export function challengeFor(key: string): DailyChallenge {
   const rng = seeded(seed);
   const rival = Math.floor(rng() * RIVALS.length);
   const balls = pick(rng, [6, 9, 12]);
-  const perBall = between(rng, 1.35, 1.85) - rival * 0.06;
+  const perBall = between(rng, 1.3, 1.75) - rival * 0.09;
   return { key, seed, rival, balls, wickets: balls === 6 ? 2 : 3, target: Math.round(balls * perBall) + 1 };
 }
 export const describeChallenge = (c: DailyChallenge) => `${c.target} runs from ${c.balls} balls against the ${RIVALS[c.rival]!.name}, with ${c.wickets} wickets to lose.`;

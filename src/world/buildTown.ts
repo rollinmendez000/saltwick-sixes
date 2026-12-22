@@ -11,6 +11,7 @@ interface HouseOptions { width?: number; height?: number; wall?: string; shop?: 
 /** Builds everything that never moves into one mesh, and registers what you can bump into. */
 export function buildTown(scene: THREE.Scene, solid: Colliders) {
   const b = new Batch();
+  const lamps: { x: number; z: number }[] = [];
 
   const sign = (text: string, colour: string, x: number, y: number, z: number, turn: number, width: number) => {
     const canvas = document.createElement('canvas');
@@ -73,13 +74,15 @@ export function buildTown(scene: THREE.Scene, solid: Colliders) {
   const lamp = (x: number, z: number) => {
     b.at(x, z).add('cylinder', DEEP, [0, 1.9, 0], [0.09, 3.8, 0.09]).add('cylinder', DEEP, [0, 0.15, 0], [0.24, 0.3, 0.24]).add('sphere', '#fff2b8', [0, 3.95, 0], [0.32, 0.36, 0.32]);
     solid.add(x, z, 0.4, 0.4);
+    lamps.push({ x, z });
   };
 
   // Streets
   house(-46, -70, { width: 10.5, height: 7.6, wall: '#ffe3a0', shop: { name: 'Bakery', colour: '#d9604a' } });
   house(32, -70, { width: 10.5, height: 7.6, wall: '#bfe8d2', shop: { name: 'Bat shop', colour: '#0a6c7a' } });
   house(-46, -100, { width: 10.5, height: 7.6, wall: '#ffcfd8', shop: { name: 'Tea room', colour: '#8a4b9e' } });
-  for (const x of [-60, -32, 46, 59]) house(x, -70);
+  house(59, -70, { width: 10.5, height: 7.6, wall: '#d9c8ee', shop: { name: 'Outfitter', colour: '#5b4a8c' } });
+  for (const x of [-60, -32, 46]) house(x, -70);
   for (const x of [-59, -32, -18, -5, 9, 33, 47, 60]) house(x, -100);
 
   // Clock tower
@@ -159,4 +162,5 @@ export function buildTown(scene: THREE.Scene, solid: Colliders) {
   const mesh = b.build();
   mesh.frustumCulled = false;
   scene.add(mesh);
+  return { lamps, lighthouse: { x: 24, y: 13.6, z: 111 } };
 }

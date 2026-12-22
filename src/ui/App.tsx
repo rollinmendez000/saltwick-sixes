@@ -1,0 +1,49 @@
+import { useEffect, useRef, useState } from 'react';
+import type { Engine } from '@/engine/Engine';
+import { loadSave, setGame, useGame } from '@/state/store';
+import { DialogBox } from './DialogBox';
+import { MatchScreen } from './MatchScreen';
+import { Menu } from './Menu';
+import { TitleScreen } from './TitleScreen';
+import { TownScreen } from './TownScreen';
+
+export function App() {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [engine, setEngine] = useState<Engine | null>(null);
+  const screen = useGame((s) => s.screen);
+  const callout = useGame((s) => s.callout);
+  const fading = useGame((s) => s.fading);
+
+  useEffect(() => {
+    let live: Engine | null = null;
+    let cancelled = false;
+    void (async () => {
+      // The 3D code loads after the title is on screen.
+      const [{ Engine }] = await Promise.all([import('@/engine/Engine'), loadSave(), document.fonts.ready]);
+      if (cancelled || !canvas.current) return;
+      try {
+        live = new Engine(canvas.current);
+        live.start();
+        setEngine(live);
+        if (location.hash === '#debug') Object.assign(window, { saltwick: live });
+      } catch (error) {
+        console.error(error);
+        setGame({ screen: 'unsupported' });
+      }
+    })();
+    return () => { cancelled = true; live?.dispose(); };
+  }, []);
+
+  return (
+    <>
+      <canvas ref={canvas} className="view" aria-label="Game view" />
+      {(screen === 'loading' || screen === 'title' || screen === 'unsupported') && <TitleScreen screen={screen} onPlay={() => engine?.begin()} />}
+      {screen === 'town' && engine && <TownScreen engine={engine} />}
+      {screen === 'match' && engine && <MatchScreen engine={engine} />}
+      <div className="callout" aria-live="polite">{callout && <div key={callout.id}>{callout.big}{callout.small && <small>{callout.small}</small>}</div>}</div>
+      <DialogBox />
+      {engine && <Menu engine={engine} />}
+      <div className="fade" data-on={fading} />
+    </>
+  );
+}

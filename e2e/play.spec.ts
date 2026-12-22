@@ -1,12 +1,12 @@
 import { test } from '@playwright/test';
-import { expect, fade, open, picture, VETERAN } from './helpers';
+import { expect, matchOpen, open, picture, VETERAN } from './helpers';
 
 test('daily challenge, from the title to a result', async ({ page }, { project }) => {
   const errors = await open(page);
   await page.evaluate(() => window.go(3));
   await picture(page, `${project.name}-title`);
   await page.getByRole('button', { name: 'Daily challenge' }).click();
-  await fade(page);
+  await matchOpen(page);
   expect(await page.evaluate(() => window.playOn(30_000))).toBe('waiting');
   await expect(page.getByRole('dialog')).toBeVisible();
   expect(errors).toEqual([]);
@@ -16,7 +16,7 @@ test('cup match: set a field, bowl, see a replay, swap over and bat', async ({ p
   const errors = await open(page, { save: VETERAN });
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.evaluate(() => window.saltwick.playMatch(0));
-  await fade(page);
+  await matchOpen(page);
   await page.evaluate(() => window.go(160));
   await page.getByRole('button', { name: 'Field' }).click();
   const use = page.getByRole('button', { name: 'Use this field' });
@@ -48,7 +48,7 @@ test('cup match: set a field, bowl, see a replay, swap over and bat', async ({ p
   await picture(page, `${project.name}-replay`);
   await page.evaluate(() => window.playOn(60_000));
   await page.getByRole('button', { name: 'Go and bat' }).click();
-  await fade(page);
+  await matchOpen(page);
   await page.evaluate(() => window.playOn(60_000));
   await expect(page.getByRole('button', { name: 'Back to town' })).toBeVisible();
   const stats = await page.evaluate(() => JSON.parse(localStorage.getItem('saltwick-sixes')!).stats);
@@ -65,13 +65,13 @@ test('two players on one phone', async ({ page }) => {
   await page.getByLabel('Bats second').fill('Ben');
   await page.getByRole('button', { name: '1 over' }).click();
   await page.getByRole('button', { name: 'Start the match' }).click();
-  await fade(page);
+  await matchOpen(page);
   const plans = () => page.evaluate(() => { const m = window.saltwick.match; window.go(900, () => m.phase.name === 'flight'); return JSON.stringify(m.phase.plan); });
   const first = await plans();
   await page.evaluate(() => window.playOn(30_000));
   await expect(page.getByRole('dialog')).toContainText('Pass the phone to Ben');
   await page.getByRole('button', { name: 'Ben is ready' }).click();
-  await fade(page);
+  await matchOpen(page);
   expect(await plans()).toBe(first); // both players face the same first ball
   await page.evaluate(() => window.playOn(30_000));
   await expect(page.getByRole('dialog')).toContainText(/Asha made \d+, Ben made \d+/);

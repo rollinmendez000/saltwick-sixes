@@ -53,7 +53,8 @@ export async function picture(page: Page, name: string) {
   await page.waitForTimeout(450);
   await page.screenshot({ path: `${process.env.PICTURES}/${name}.jpg`, type: 'jpeg', quality: 80, scale: 'css' });
 }
-export const fade = (page: Page) => page.waitForTimeout(700);
+/** Waits until a match, or its next innings, has opened. A fixed delay is too short on slow machines. */
+export const matchOpen = (page: Page) => page.waitForFunction(() => window.saltwick.match.phase.name !== 'waiting', undefined, { polling: 50 });
 export const newPlayer = async (browser: Browser) => (await browser.newContext({ viewport: { width: 412, height: 800 }, hasTouch: true })).newPage();
 export const VETERAN = { version: 1, coins: 500, bat: 0, beaten: 0, practised: true, metNell: true, balls: [], errands: [], muted: true };
 export { expect };

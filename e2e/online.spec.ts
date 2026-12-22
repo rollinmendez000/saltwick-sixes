@@ -1,5 +1,5 @@
 import { test, type Page } from '@playwright/test';
-import { expect, fade, newPlayer, open, picture, VETERAN } from './helpers';
+import { expect, matchOpen, newPlayer, open, picture, VETERAN } from './helpers';
 
 test('a whole match between two devices, with a dropped connection', async ({ browser }) => {
   test.setTimeout(240_000);
@@ -19,7 +19,8 @@ test('a whole match between two devices, with a dropped connection', async ({ br
   await guest.getByRole('button', { name: 'Join', exact: true }).click();
   await expect(host.locator('.score')).toBeVisible();
   await expect(guest.locator('.score')).toBeVisible();
-  await fade(host);
+  await matchOpen(host);
+  await matchOpen(guest);
 
   const state = (p: Page) => p.evaluate(() => JSON.stringify(window.saltwick.match.state));
   const done = (p: Page) => p.getByRole('button', { name: 'Rematch' }).isVisible();
@@ -43,7 +44,8 @@ test('a whole match between two devices, with a dropped connection', async ({ br
   await picture(host, 'online-result');
   await host.getByRole('button', { name: 'Rematch' }).click();
   await guest.getByRole('button', { name: 'Rematch' }).click();
-  await fade(host);
+  await matchOpen(host);
+  await matchOpen(guest);
   await expect(host.locator('.score')).toBeVisible();
   await expect(guest.locator('.score')).toBeVisible();
   expect(errors.flat()).toEqual([]);

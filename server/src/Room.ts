@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { isNickname } from '@/content/nicknames';
-import { ballNumber, battingSeat, type ClientMessage, type PlanMessage, type PlayedMessage, type Seat, type ServerMessage } from '@/net/protocol';
+import { ballNumber, battingSeat, PING, PONG, type ClientMessage, type PlanMessage, type PlayedMessage, type Seat, type ServerMessage } from '@/net/protocol';
 import { isLegalField } from '@/rules/fielding';
 import { applyBall, createDuel, startChase, type BallResult, type MatchState } from '@/rules/match';
 import type { Env } from './env';
@@ -36,6 +36,10 @@ function isPlayed(m: PlayedMessage) {
 
 /** Two seats and a match. It keeps the score with the same rules as the game, and passes each ball across. */
 export class Room extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG)); // answered without waking the room
+  }
   private async load() { return this.ctx.storage.get<Saved>('room'); }
   private async save(room: Saved) {
     await this.ctx.storage.put('room', room);
@@ -129,6 +133,7 @@ export class Room extends DurableObject<Env> {
     for (const s of [0, 1] as const) this.sendTo(s, { type: 'start', seed, first, overs: room.overs });
   }
   override async webSocketClose(ws: WebSocket) {
+    try { ws.close(1000); } catch { /* already closed */ } // without this answer, browsers wait 10 seconds before reconnecting
     const room = await this.load();
     if (room && this.seatOf(ws) !== null) this.announce(room, ws);
   }

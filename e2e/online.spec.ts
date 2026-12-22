@@ -34,7 +34,15 @@ test('a whole match between two devices, with a dropped connection', async ({ br
     expect(turn - last.turn, `stuck after ${played} balls`).toBeLessThan(150); // each match length differs, but play must keep moving
     if (played >= 5 && !dropped) {
       dropped = true;
-      await guest.evaluate(() => window.saltwick.online.socket.close());
+      const seconds = await guest.evaluate(async () => {
+        const { online } = window.saltwick;
+        const old = online.socket;
+        const from = performance.now();
+        old.close();
+        while ((online.socket === old || online.socket?.readyState !== WebSocket.OPEN) && performance.now() - from < 15_000) await new Promise((r) => setTimeout(r, 20));
+        return (performance.now() - from) / 1000;
+      });
+      expect(seconds, 'time to reconnect').toBeLessThan(4);
       await picture(guest, 'online-play');
     }
     await host.waitForTimeout(25);

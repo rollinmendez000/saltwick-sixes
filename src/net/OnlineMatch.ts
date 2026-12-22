@@ -1,8 +1,10 @@
 import { game, setGame } from '@/state/store';
 import { createRoom, roomSocket } from './api';
-import type { ClientMessage, PlanMessage, PlayedMessage, Seat, ServerMessage } from './protocol';
+import { PING, PONG, type ClientMessage, type PlanMessage, type PlayedMessage, type Seat, type ServerMessage } from './protocol';
 
-const MAX_RETRIES = 6;
+const MAX_RETRIES = 7;
+const PING_EVERY = 4000;
+const GIVE_UP_AFTER = 10_000;
 
 /** One room: keeps the connection alive and holds messages until the match is ready for them. */
 export class OnlineMatch {
@@ -15,6 +17,8 @@ export class OnlineMatch {
   private lastSent: ClientMessage | null = null;
   private retries = 0;
   private closed = false;
+  private heard = 0;
+  private pinging: ReturnType<typeof setInterval> | undefined;
 
   constructor(private code: string, private onStart: () => void) {}
 
@@ -27,19 +31,32 @@ export class OnlineMatch {
     setGame({ online: { code: this.code, status: this.start ? 'playing' : 'connecting', seat: this.seat, names, here, problem: null, rematch: [false, false] } });
     const socket = roomSocket(this.code);
     this.socket = socket;
+    this.heard = Date.now();
+    clearInterval(this.pinging);
+    this.pinging = setInterval(() => {
+      if (Date.now() - this.heard > GIVE_UP_AFTER) this.reconnect(socket);
+      else if (socket.readyState === WebSocket.OPEN) socket.send(PING);
+    }, PING_EVERY);
     socket.onopen = () => {
       this.retries = 0;
       this.transmit({ type: 'hello', name: game().save.nickname, token: this.token });
       if (this.lastSent) this.transmit(this.lastSent); // the server ignores anything it already has
     };
-    socket.onmessage = (e) => this.receive(JSON.parse(String(e.data)) as ServerMessage);
-    socket.onclose = () => {
-      if (this.closed || this.socket !== socket) return;
-      if (++this.retries > MAX_RETRIES) return this.patch({ status: 'lost', problem: 'The connection was lost.' });
-      this.patch({ here: this.seat === 0 ? [false, game().online?.here[1] ?? false] : [game().online?.here[0] ?? false, false] });
-      setTimeout(() => { if (!this.closed) this.connect(); }, 500 * 2 ** this.retries);
+    socket.onmessage = (e) => {
+      if (this.socket !== socket) return;
+      this.heard = Date.now();
+      if (e.data !== PONG) this.receive(JSON.parse(String(e.data)) as ServerMessage);
     };
+    socket.onclose = () => this.reconnect(socket);
     return this;
+  }
+  private reconnect(from: WebSocket) {
+    if (this.closed || this.socket !== from) return; // already being replaced
+    this.socket = null;
+    clearInterval(this.pinging);
+    from.close();
+    if (++this.retries > MAX_RETRIES) return this.patch({ status: 'lost', problem: 'The connection was lost.' });
+    setTimeout(() => { if (!this.closed) this.connect(); }, 150 * 2 ** this.retries);
   }
   private patch(change: Partial<NonNullable<ReturnType<typeof game>['online']>>) {
     const { online } = game();
@@ -79,6 +96,7 @@ export class OnlineMatch {
   result(n: number) { return this.results.get(n) ?? null; }
   leave() {
     this.closed = true;
+    clearInterval(this.pinging);
     this.socket?.close();
     setGame({ online: null });
   }
